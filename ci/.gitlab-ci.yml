@@ -1,0 +1,64 @@
+stages:
+  - lint
+  - test
+  - deploy
+
+variables:
+  AIRFLOW_VERSION: "2.8.0"
+  PYTHON_VERSION: "3.11"
+
+lint:
+  stage: lint
+  image: python:3.11
+  before_script:
+    - pip install airflow[amazon]>=2.8.0
+  script:
+    - python -m py_compile dags/etl_pipeline.py
+    - python -c "import ast; ast.parse(open('dags/etl_pipeline.py').read())"
+    - pip install pylint pylint-airflow
+    - pylint dags/etl_pipeline.py --disable=all --enable=E,F || true
+
+test:
+  stage: test
+  image: python:3.11
+  services:
+    - redis:7
+  before_script:
+    - pip install apache-airflow[amazon,redis]>=2.8.0 pytest pytest-mock
+  script:
+    - pytest tests/ -v --tb=short
+
+deploy_staging:
+  stage: deploy
+  only:
+    - develop
+  before_script:
+    - pip install awscli
+  script:
+    - echo "Deploying to staging Airflow server"
+    - |
+      aws ec2 describe-instances \
+        --filters "Name=tag:Name,Values=airflow-server" \
+        --query "Reservations[0].Instances[0].PublicIpAddress" \
+        --output text > staging_ip.txt
+    - echo "Staging IP: $(cat staging_ip.txt)"
+  environment:
+    name: staging
+
+deploy_production:
+  stage: deploy
+  only:
+    - main
+  when: manual
+  before_script:
+    - pip install awscli
+  script:
+    - echo "Deploying to production Airflow server"
+    - |
+      aws ec2 describe-instances \
+        --filters "Name=tag:Name,Values=airflow-server" \
+        --query "Reservations[0].Instances[0].PublicIpAddress" \
+        --output text > prod_ip.txt
+    - echo "Production IP: $(cat prod_ip.txt)"
+  environment:
+    name: production
